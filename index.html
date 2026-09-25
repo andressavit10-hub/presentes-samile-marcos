@@ -95,6 +95,18 @@
     transition:transform .18s ease, box-shadow .18s ease;
   }
   .gift-card:hover{ transform:translateY(-3px); box-shadow:0 14px 30px rgba(59,36,49,0.12); }
+  .gift-card.reserved{
+    border-color:#D9918B;
+    background:#FFF7F6;
+  }
+  .gift-card.reserved:hover{
+    transform:none;
+    box-shadow:var(--shadow);
+  }
+  .gift-card.reserved .gift-img{
+    filter:grayscale(.15);
+    opacity:.78;
+  }
   .gift-img{
     width:100%; aspect-ratio:1/1; object-fit:cover; background:var(--rose-pale);
   }
@@ -108,6 +120,19 @@
     transition:background .15s ease;
   }
   .gift-select:hover{ background:var(--rose-dark); }
+  .gift-select.reserved{
+    background:var(--danger);
+    cursor:not-allowed;
+    opacity:1;
+  }
+  .gift-select.reserved:hover{ background:var(--danger); }
+  .reserved-label{
+    color:var(--danger);
+    font-size:12px;
+    font-weight:700;
+    text-transform:uppercase;
+    letter-spacing:.05em;
+  }
   .empty-state{
     text-align:center; padding:60px 20px; color:var(--text-soft);
   }
@@ -345,7 +370,16 @@ async function safeGet(key, fallback){
 }
 async function saveGifts(){ try{ await kvSet('gifts', giftsForStorage()); storageAvailable = true; showToast('Salvo'); }catch(e){ storageAvailable = false; showToast('Erro ao salvar — tente novamente', 3500); } }
 async function saveGiftsSilent(){ try{ await kvSet('gifts', giftsForStorage()); storageAvailable = true; }catch(e){ storageAvailable = false; } }
-async function saveReservations(){ try{ await kvSet('reservations', reservations); storageAvailable = true; }catch(e){ storageAvailable = false; } }
+async function saveReservations(){
+  try{
+    await kvSet('reservations', reservations);
+    storageAvailable = true;
+    return true;
+  }catch(e){
+    storageAvailable = false;
+    return false;
+  }
+}
 async function saveSettings(){ try{ await kvSet('settings', settings); storageAvailable = true; showToast('Configurações salvas'); }catch(e){ storageAvailable = false; showToast('Erro ao salvar'); } }
 
 let toastTimer = null;
@@ -460,6 +494,25 @@ function escapeHtml(str){
 }
 function isValidEmail(e){ return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e); }
 
+function isGiftReserved(giftId){
+  return reservations.some(r =>
+    r.giftId === giftId &&
+    (r.status === 'aguardando' || r.status === 'confirmado')
+  );
+}
+
+async function refreshReservationsFromStorage(){
+  const result = await safeGet('reservations', reservations);
+  if(!result.ok) return;
+
+  const next = Array.isArray(result.value) ? result.value : [];
+  if(JSON.stringify(next) === JSON.stringify(reservations)) return;
+
+  reservations = next;
+  if(view === 'guest') render();
+  else if(view === 'admin' && adminAuthed && adminTab === 'reservations') renderAdminBody();
+}
+
 /* ================= PIX BR CODE (EMV) ================= */
 function crc16(payload){
   let polynomial = 0x1021, result = 0xFFFF;
@@ -502,16 +555,24 @@ function renderGuestGifts(){
   if(sorted.length === 0){
     return `<div class="empty-state">A lista de presentes ainda está sendo preparada. Volte em breve! 💛</div>`;
   }
-  return `<div class="gift-grid">` + sorted.map(g => `
-    <div class="gift-card">
+  return `<div class="gift-grid">` + sorted.map(g => {
+    const reserved = isGiftReserved(g.id);
+    return `
+    <div class="gift-card ${reserved ? 'reserved' : ''}">
       <img class="gift-img" src="${g.image || PLACEHOLDER_IMG}" alt="${escapeHtml(g.name)}">
       <div class="gift-body">
         <div class="gift-name">${escapeHtml(g.name)}</div>
         <div class="gift-price">${formatBRL(g.price)}</div>
-        <button class="gift-select" onclick="openPurchaseModal('${g.id}')">Presentear</button>
+        ${reserved ? '<div class="reserved-label">Este presente já está reservado</div>' : ''}
+        <button
+          class="gift-select ${reserved ? 'reserved' : ''}"
+          ${reserved ? 'disabled aria-disabled="true"' : `onclick="openPurchaseModal('${g.id}')"`}>
+          ${reserved ? 'Reservado' : 'Presentear'}
+        </button>
       </div>
     </div>
-  `).join('') + `</div>`;
+  `;
+  }).join('') + `</div>`;
 }
 
 function renderGuestView(){
@@ -533,9 +594,15 @@ function renderGuestView(){
 }
 
 /* ================= MODALS: GUEST FLOW ================= */
-function openPurchaseModal(giftId){
+async function openPurchaseModal(giftId){
+  await refreshReservationsFromStorage();
   const g = gifts.find(x=>x.id===giftId);
   if(!g) return;
+  if(isGiftReserved(giftId)){
+    render();
+    showToast('Este presente acabou de ser reservado por outra pessoa', 3000);
+    return;
+  }
   currentGiftForPurchase = g;
   const modalRoot = document.getElementById('modal-root');
   modalRoot.innerHTML = `
@@ -570,7 +637,7 @@ function openPurchaseModal(giftId){
   document.getElementById('pf-name').focus();
 }
 
-function proceedToPix(){
+async function proceedToPix(){
   const name = document.getElementById('pf-name').value.trim();
   const email = document.getElementById('pf-email').value.trim();
   const msg = document.getElementById('pf-msg').value.trim();
@@ -580,6 +647,15 @@ function proceedToPix(){
     return;
   }
   errEl.style.display = 'none';
+
+  // Confere o banco novamente imediatamente antes de criar a reserva.
+  await refreshReservationsFromStorage();
+  if(isGiftReserved(currentGiftForPurchase.id)){
+    closeModal();
+    render();
+    showToast('Este presente acabou de ser reservado por outra pessoa', 3500);
+    return;
+  }
 
   const reservation = {
     id: uid(),
@@ -592,9 +668,21 @@ function proceedToPix(){
     status: 'aguardando',
     timestamp: new Date().toISOString()
   };
+
   reservations.push(reservation);
   currentReservationId = reservation.id;
-  saveReservations();
+
+  const saved = await saveReservations();
+  if(!saved){
+    reservations = reservations.filter(r => r.id !== reservation.id);
+    currentReservationId = null;
+    render();
+    showToast('Não foi possível reservar este presente. Tente novamente.', 3500);
+    return;
+  }
+
+  // Atualiza a vitrine imediatamente: card vermelho e botão bloqueado.
+  render();
   openPaymentChoiceModal(currentGiftForPurchase, reservation.id, email);
 }
 
@@ -1109,6 +1197,9 @@ function handleMpReturn(){
   render();
   if(window.location.hash === '#admin'){ openAdminLogin(); }
   handleMpReturn();
+
+  // Sincroniza reservas feitas em outros dispositivos sem precisar recarregar a página.
+  window._reservationSyncTimer = setInterval(refreshReservationsFromStorage, 5000);
 })();
 </script>
 </body>
