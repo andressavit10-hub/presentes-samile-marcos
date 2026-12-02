@@ -696,7 +696,8 @@ function openPaymentChoiceModal(gift, reservationId, guestEmail){
         <div class="muted">Escolha a forma de pagamento para "${escapeHtml(gift.name)}" — ${formatBRL(gift.price)}</div>
         <div class="modal-actions" style="flex-direction:column;">
           <button class="btn btn-primary" style="width:100%;margin-bottom:10px;" onclick="openPixModal(currentGiftForPurchase,'${reservationId}')">Pagar com Pix</button>
-          <button class="btn btn-ghost" style="width:100%;" onclick="startCardCheckout('${reservationId}')">Pagar com cartão de crédito</button>
+          <button class="btn btn-ghost" style="width:100%;" onclick="startCardCheckout('${reservationId}')">Pagar pelo Mercado Pago</button>
+          <div class="muted" style="text-align:center;margin:0;">Cartão, boleto e outros meios, conforme disponibilidade no checkout.</div>
         </div>
       </div>
     </div>
@@ -805,7 +806,7 @@ function copyPixKey(){
 
 function confirmPayment(reservationId){
   const r = reservations.find(x=>x.id===reservationId);
-  if(r){ r.status = 'confirmado'; saveReservations(); }
+  if(r){ r.status = 'confirmado'; r.paymentMethod = 'pix'; saveReservations(); }
   openThanksModal();
 }
 
@@ -1000,7 +1001,7 @@ function renderAdminReservationsTab(){
       <td>${escapeHtml(r.guestName)}<br><span style="color:var(--text-soft);font-size:12px;">${escapeHtml(r.guestEmail)}</span></td>
       <td>${escapeHtml(r.giftName)}</td>
       <td>${formatBRL(r.amount)}</td>
-      <td>${r.paymentMethod === 'cartao' ? 'Cartão' : 'Pix'}</td>
+      <td>${escapeHtml(({cartao:'Cartão', credito:'Cartão de crédito', debito:'Cartão de débito', boleto:'Boleto', pix:'Pix', outro:'Outro meio (Mercado Pago)'})[r.paymentMethod] || 'Não informado')}</td>
       <td><span class="status-pill ${r.status}">${r.status === 'confirmado' ? 'Confirmado' : 'Aguardando'}</span></td>
       <td class="msg-cell">${escapeHtml(r.message) || '<span style="color:var(--text-soft);">—</span>'}</td>
       <td style="font-size:12px;color:var(--text-soft);">${new Date(r.timestamp).toLocaleString('pt-BR')}</td>
@@ -1180,7 +1181,7 @@ function handleMpReturn(){
       <div class="modal-overlay">
         <div class="modal" style="text-align:center;">
           <h2>Pagamento não concluído</h2>
-          <div class="muted">Não foi possível confirmar o pagamento com cartão. Você pode tentar novamente ou usar o Pix.</div>
+          <div class="muted">Não foi possível confirmar o pagamento pelo Mercado Pago. Você pode tentar novamente ou usar o Pix.</div>
           <div class="modal-actions"><button class="btn btn-primary" style="flex:none;padding:12px 32px;" onclick="closeModal()">Fechar</button></div>
         </div>
       </div>
